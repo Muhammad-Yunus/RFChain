@@ -1,0 +1,6 @@
+{
+  "name": "RF Link & Receiver Cascade Analyzer",
+  "description": "Professional dark-mode RF schematic editor and receiver cascade analyzer with real-time Friis noise figure, IIP3, P1dB, SNR, SFDR, and mixer image frequency calculations.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}
