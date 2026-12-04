@@ -17,7 +17,9 @@ import { formatFreqMHz } from '../engine/cascadeMath';
 import {
   computeScopeTrace,
   computeSpectrumTrace,
+  formatBandwidthKHz,
   formatTimebase,
+  formatTimeValueNs,
   formatVoltage,
   formatVoltsPerDiv,
   getAutoSpanMHz,
@@ -59,6 +61,8 @@ const TIMEBASE_STEPS_NS = [
 ];
 
 const SPAN_OPTIONS_MHZ = [
+  { label: '10 kHz', val: 0.01 },
+  { label: '20 kHz', val: 0.02 },
   { label: '50 kHz', val: 0.05 },
   { label: '200 kHz', val: 0.2 },
   { label: '500 kHz', val: 0.5 },
@@ -196,7 +200,7 @@ export const FloatingInstrumentWindow: React.FC<
 
     const maxPeak = traces.reduce(
       (acc, t) => Math.max(acc, t.data.vpeak),
-      1e-6,
+      1e-9,
     );
     const autoScaleV = getNiceScaleVPerDiv(maxPeak);
     const effectiveScaleVPerDiv =
@@ -249,12 +253,19 @@ export const FloatingInstrumentWindow: React.FC<
       win.refLevelDbm !== null ? win.refLevelDbm : autoRef;
     const dbSpan = win.dbPerDiv * 8;
     const minDbm = effectiveRefDbm - dbSpan;
+    const startFreqMHz =
+      traces[0]?.data.startFreqMHz ??
+      Math.max(0, effectiveCenterMHz - effectiveSpanMHz / 2);
+    const stopFreqMHz =
+      traces[0]?.data.stopFreqMHz ?? startFreqMHz + effectiveSpanMHz;
 
     return {
       effectiveCenterMHz,
       effectiveSpanMHz,
       effectiveRefDbm,
       minDbm,
+      startFreqMHz,
+      stopFreqMHz,
       traces,
     };
   }, [
@@ -936,8 +947,9 @@ export const FloatingInstrumentWindow: React.FC<
                             fill={probe.color}
                           />
                           <text
-                            x={6}
+                            x={peakX > svgW - 95 ? -6 : 6}
                             y={-2}
+                            textAnchor={peakX > svgW - 95 ? 'end' : 'start'}
                             fill={probe.color}
                             fontSize="9.5"
                             fontFamily="JetBrains Mono, monospace"
@@ -1029,21 +1041,10 @@ export const FloatingInstrumentWindow: React.FC<
                   {win.dbPerDiv} dB/div
                 </div>
                 <div className="absolute bottom-1 left-1.5 font-mono text-[9px] text-slate-400 pointer-events-none">
-                  Start{' '}
-                  {formatFreqMHz(
-                    Math.max(
-                      0,
-                      spectrumComputation.effectiveCenterMHz -
-                        spectrumComputation.effectiveSpanMHz / 2,
-                    ),
-                  )}
+                  Start {formatFreqMHz(spectrumComputation.startFreqMHz)}
                 </div>
                 <div className="absolute bottom-1 right-1.5 font-mono text-[9px] text-slate-400 pointer-events-none">
-                  Stop{' '}
-                  {formatFreqMHz(
-                    spectrumComputation.effectiveCenterMHz +
-                      spectrumComputation.effectiveSpanMHz / 2,
-                  )}
+                  Stop {formatFreqMHz(spectrumComputation.stopFreqMHz)}
                 </div>
               </>
             )}
@@ -1054,23 +1055,17 @@ export const FloatingInstrumentWindow: React.FC<
                 {win.type === 'oscilloscope' && scopeComputation ? (
                   <>
                     t ={' '}
-                    {(
-                      hoverNormX *
-                      scopeComputation.effectiveTimebase *
-                      10
-                    ).toFixed(1)}{' '}
-                    ns
+                    {formatTimeValueNs(
+                      hoverNormX * scopeComputation.effectiveTimebase * 10,
+                    )}
                   </>
                 ) : win.type === 'spectrum' && spectrumComputation ? (
                   (() => {
-                    const startF = Math.max(
-                      0,
-                      spectrumComputation.effectiveCenterMHz -
-                        spectrumComputation.effectiveSpanMHz / 2,
-                    );
                     const f =
-                      startF +
-                      hoverNormX * spectrumComputation.effectiveSpanMHz;
+                      spectrumComputation.startFreqMHz +
+                      hoverNormX *
+                        (spectrumComputation.stopFreqMHz -
+                          spectrumComputation.startFreqMHz);
                     const primaryBins =
                       spectrumComputation.traces[0]?.data.bins ?? [];
                     const bin =
@@ -1183,7 +1178,7 @@ export const FloatingInstrumentWindow: React.FC<
                       <span>
                         BW:{' '}
                         <strong className="text-slate-800 dark:text-[#CBD5E1]">
-                          {signal.bandwidthKHz.toFixed(0)} kHz
+                          {formatBandwidthKHz(signal.bandwidthKHz)}
                         </strong>
                       </span>
                       <span>
@@ -1248,7 +1243,7 @@ export const FloatingInstrumentWindow: React.FC<
                       <span>
                         OIP3:{' '}
                         <strong className="text-amber-700 dark:text-[#F59E0B]">
-                          {signal.cumOip3Dbm >= 95
+                          {signal.cumIip3Dbm >= 95
                             ? '+99 dBm'
                             : `${signal.cumOip3Dbm.toFixed(1)} dBm`}
                         </strong>
@@ -1279,7 +1274,7 @@ export const FloatingInstrumentWindow: React.FC<
                         <span className="col-span-2">
                           Passband BW:{' '}
                           <strong className="text-slate-800 dark:text-[#CBD5E1]">
-                            {signal.bandwidthKHz.toFixed(0)} kHz
+                            {formatBandwidthKHz(signal.bandwidthKHz)}
                           </strong>
                         </span>
                       )}

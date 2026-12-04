@@ -31,10 +31,25 @@
 ## Key Capabilities
 
 - **Borderless IEEE/RF Schematic Canvas** — 29 standardized IEEE RF schematic symbols across 6 categories (*Sources & Antennas*, *Filters*, *Amplifiers*, *Frequency Conversion*, *Passives & Control*, *Data Converters & DSP*) with direct end-line orthogonal wiring, drag-and-drop block splicing onto existing traces, 16 px grid snapping, zoom-to-cursor, pan, and auto-route.
-- **Deterministic Cascade Physics Engine** — Live per-stage and cumulative computation of **Gain** ($\text{dB}$), **Friis Noise Figure** ($\text{dB}$), **Cascaded IIP3 / OIP3** ($\text{dBm}$), **Input P1dB & Compression Headroom**, **Thermal Noise Floor** ($kTB$), **SNR**, **SFDR**, and **Mixer IF / Image Frequency** with pre-selector rejection checks.
+- **7 Built-In Reference Architectures** — Preloaded RX, TX exciter, and RF test-bench chains covering **100% of all 29 IEEE symbols** with zero DRC or topology warnings out of the box.
+- **Deterministic Cascade Physics Engine** — Live per-stage and cumulative computation of **Gain** ($\text{dB}$), **Friis Noise Figure** ($\text{dB}$), **Cascaded IIP3 / OIP3** ($\text{dBm}$), **Input P1dB & Compression Headroom** (ideal linear sentinel handling for passives), **Thermal Noise Floor** ($kTB$), **SNR**, **SFDR**, **Frequency Multipliers** ($\times N$), and **Mixer IF / Image Sideband** with pre-selector (downconverter) and post-mixer (upconverter) rejection checks.
 - **Built-In Topology & DRC Validation** — Continuous verification of cycles, fan-in collisions, port mismatches (`LO_OUT` $\to$ `LO`, `OUT` $\to$ `IN`), analog/digital converter domain mismatches, missing LO drives, passband frequency offsets, and pre-LNA SNR degradation.
 - **Multi-Window & Multi-Probe Test Instruments** — Draggable, resizable **Oscilloscope** and **Spectrum Analyzer** windows (`CH1`–`CH4` per window) with **physical color-coded coax probe cables** tapping directly onto active RF interconnection wires, plus **Compact** (plot-focused) and **Normal** (full settings & deep telemetry) display modes.
-- **Engineering PDF Report Export** — Client-side A4 landscape PDF generator (`Ctrl+P` / *Export PDF*) producing an executive 8-KPI link budget, vector RF block diagram, cumulative cascade chart, stage-by-stage table, DRC diagnostics, and active probe snapshots.
+- **Engineering PDF Report Export** — Client-side A4 landscape PDF generator (`Ctrl+P` / *Export PDF*) producing an executive 8-KPI link budget, vector RF block diagram, cumulative cascade chart, stage-by-stage table, DRC diagnostics, and synchronized active probe snapshots.
+
+---
+
+## Built-In Reference Presets (All 29 IEEE Symbols Covered)
+
+| Preset | Domain | Key Architecture Highlights |
+| :--- | :--- | :--- |
+| **40m HF Direct Conversion SDR (Tayloe QSD)** | 7.100 MHz RX | Antenna, 40m BPF, step attenuator, LNA, quadrature I/Q mixer + LO, baseband amp, 16-bit audio ADC |
+| **VHF 144 MHz Preamp Chain** | 144.2 MHz RX | 2m Yagi antenna, cavity BPF, masthead LNA, coax loss pad, MMIC gain block, SAW BPF, 16-bit RF ADC |
+| **Superheterodyne 433 MHz Receiver** | 433.92 MHz RX | Antenna, SAW BPF, LNA, double-balanced mixer + 423.22 MHz LO, 10.7 MHz crystal BPF, IF VGA/AGC, IF ADC |
+| **433 MHz TX Exciter & PA Chain** | 433.92 MHz TX | 14-bit RF DAC, anti-alias LPF, IF buffer amp, single-balanced upconverter + 455.32 MHz LO, harmonic BPF, driver amp, PA, directional coupler, SPDT switch |
+| **145 MHz Dual-Band SDR with Diplexer & DDC** | 145.5 MHz SDR | Whip antenna, VHF/UHF diplexer, 50 MHz HPF, FM broadcast notch trap, 1:1 RF balun, LNA, 16-bit RF ADC, FPGA DDC/decimator |
+| **1.3 GHz Multiplier & Splitter Test Bench** | 1296 MHz Test | 648 MHz CW generator, MMIC gain block, 3 dB pad, $\times 2$ frequency doubler, interdigital BPF, 2-way splitter, wideband RF ADC |
+| **915 MHz Y-Factor Noise Figure Bench** | 915 MHz Test | Calibrated ENR noise source, SPDT DUT switch, preselector BPF, DUT LNA, double-balanced mixer + 845 MHz LO, 70 MHz IF amp, IF ADC |
 
 ---
 
@@ -59,7 +74,7 @@
 │   │   └── TopMenuBar.tsx              # File/Edit/View/Simulate/Tools/Presets/Help + theme switch
 │   ├── data/
 │   │   ├── componentCatalog.ts         # Default RF parameters for all 29 schematic blocks
-│   │   └── presets.ts                  # Built-in 40m HF SDR, VHF 144 MHz & UHF 433 MHz chains
+│   │   └── presets.ts                  # 7 validated RX, TX & test-bench presets (all 29 symbols)
 │   ├── engine/
 │   │   ├── cascadeMath.ts              # Graph topology validator + Friis/IIP3/P1dB/SFDR engine
 │   │   └── instrumentPhysics.ts        # Deterministic time-domain Scope & RBW Spectrum solver
@@ -70,6 +85,7 @@
 │   ├── App.tsx                         # Workspace state, undo/redo history & multi-window manager
 │   ├── index.css                       # Tailwind v4 entry & light/dark CSS grid variables
 │   └── main.tsx                        # React 19 root mount
+├── .gitignore                          # Git ignore rules (excludes dist, public/assets/aistudio/)
 ├── index.html                          # Entry HTML & OpenGraph metadata
 ├── metadata.json                       # App manifest
 ├── package.json                        # Scripts & dependencies
@@ -88,7 +104,7 @@ flowchart LR
     UI["CAD Workspace State<br/>(App.tsx: Blocks, Wires, Config, History)"]
     TOPO["Topology & DRC Validator<br/>(validateAndResolveTopology)"]
     MATH["RF Cascade Physics Engine<br/>(Friis NF, IIP3, P1dB, SNR, SFDR)"]
-    INST["Virtual Instrument Solver<br/>(Scope Vpp/THD + SA DANL/RBW/IMD3)"]
+    INST["Virtual Instrument Solver<br/>(Scope Vpp/Vrms/OP1dB + SA DANL/RBW/IMD3)"]
     CANVAS["SchematicCanvas + Coax Overlay<br/>(IEEE SVG Symbols, Wires, BNC Probes)"]
     WIN["FloatingInstrumentWindow<br/>(Compact / Normal Multi-Channel View)"]
     INSP["RightInspector & ToolRibbon<br/>(Properties, Cascade Plot, Stage Table)"]
@@ -105,8 +121,8 @@ flowchart LR
 ```
 
 1. **Graph Topology & Validation Layer (`cascadeMath.ts`)**: Resolves directed signal flow from `SOURCE` $\to$ `OUT/IN` edges and pairs `LO_OUT` $\to$ `LO` mixer injections while flagging loops, port/domain violations, disconnected nodes, and passband mismatches.
-2. **Deterministic RF Solver (`cascadeMath.ts` & `instrumentPhysics.ts`)**: Evaluates power, cumulative Friis noise factor, cascaded distortion ($1/\text{IIP3}_{\text{total}}$, $1/\text{P1dB}_{\text{total}}$), and synthesizes analytical oscilloscope waveforms (`tanh` saturation + passband $kTB$ noise) and Gaussian-RBW spectrum traces without random noise generators.
-3. **Synchronized CAD Views & Export**: `SchematicCanvas` projects block coordinates through zoom/pan transforms alongside a screen-space SVG coax probe cable overlay anchored dynamically to floating `Oscilloscope` / `Spectrum Analyzer` windows, while `pdfReport.ts` renders identical live metrics into a multi-page vector PDF.
+2. **Deterministic RF Solver (`cascadeMath.ts` & `instrumentPhysics.ts`)**: Evaluates stage power, cumulative Friis noise factor, cascaded distortion ($1/\text{IIP3}_{\text{total}}$, $1/\text{P1dB}_{\text{total}}$), and upconverter/downconverter mixer image frequencies. For virtual test instruments, `computeScopeTrace` computes full-cycle carrier $V_{\text{rms}}$ / $V_{\text{pp}}$ consistent with $P_{\text{out}}$ and $Z_0$ (with true $\text{OP1dB} = \text{IP1dB} + G - 1\text{ dB}$ `tanh` saturation and reference-bandwidth thermal noise matched to stage SNR), while `computeSpectrumTrace` models true Gaussian RBW selectivity, $kT\cdot\text{RBW} + \text{NF} + G$ DANL, continuous 2nd-order Butterworth filter noise skirts, and $\text{IMD3} = 3P_{\text{out}} - 2\cdot\text{OIP3}$ spurs strictly above DANL.
+3. **Synchronized CAD Views & Export**: `SchematicCanvas` projects block coordinates through zoom/pan transforms alongside a screen-space SVG coax probe cable overlay anchored dynamically to floating `Oscilloscope` / `Spectrum Analyzer` windows, while `pdfReport.ts` renders identical live cascade and probe snapshots into a multi-page vector PDF.
 
 ---
 

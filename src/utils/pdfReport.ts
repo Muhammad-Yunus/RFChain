@@ -1066,6 +1066,10 @@ export function buildCascadePdfDoc(params: PdfReportParams): jsPDF {
     windowsWithProbes.forEach((win) => {
       const enabledProbes = win.probes.filter((p) => p.enabled);
       const probesToPrint = enabledProbes.length > 0 ? enabledProbes : win.probes;
+      const primarySig =
+        probesToPrint
+          .map((p) => resolveProbedSignal(p.targetBlockId, blocks, summary, config))
+          .find((s) => s !== null) ?? null;
 
       probesToPrint.forEach((prb) => {
         const sig = resolveProbedSignal(prb.targetBlockId, blocks, summary, config);
@@ -1103,16 +1107,16 @@ export function buildCascadePdfDoc(params: PdfReportParams): jsPDF {
           const tb =
             win.timebaseNsPerDiv > 0
               ? win.timebaseNsPerDiv
-              : getAutoTimebaseNsPerDiv(sig.freqMHz);
-          const trace = computeScopeTrace(sig, config, tb, 180);
+              : getAutoTimebaseNsPerDiv(primarySig?.freqMHz ?? sig.freqMHz);
+          const trace = computeScopeTrace(sig, config, tb, 240);
           primaryReadout = asciiSafe(formatVoltage(trace.vpp));
           secondaryReadout = asciiSafe(
             `Vrms: ${formatVoltage(trace.vrms).replace('pp', 'rms')}`,
           );
         } else {
-          const cf = win.centerFreqMHz ?? sig.freqMHz;
-          const sp = win.spanMHz > 0 ? win.spanMHz : getAutoSpanMHz(sig.freqMHz);
-          const spec = computeSpectrumTrace(sig, config, cf, sp, win.rbwKHz, 180);
+          const cf = win.centerFreqMHz ?? (primarySig?.freqMHz ?? sig.freqMHz);
+          const sp = win.spanMHz > 0 ? win.spanMHz : getAutoSpanMHz(cf);
+          const spec = computeSpectrumTrace(sig, config, cf, sp, win.rbwKHz, 360);
           primaryReadout = `Pk ${spec.peakDbm.toFixed(1)} dBm`;
           secondaryReadout = `DANL ${spec.noiseFloorDbm.toFixed(1)} | SNR ${spec.snrInRbwDb.toFixed(1)}dB`;
         }

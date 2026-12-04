@@ -20,6 +20,7 @@ export interface ProbedSignalModel {
   powerDbm: number;
   cumGainDb: number;
   cumNfDb: number;
+  cumIip3Dbm: number;
   cumOip3Dbm: number;
   p1dbHeadroomDb: number;
   imageFreqMHz?: number;
@@ -52,6 +53,7 @@ export function resolveProbedSignal(
       powerDbm: stage.outputPowerDbm,
       cumGainDb: stage.cumGainDb,
       cumNfDb: stage.cumNfDb,
+      cumIip3Dbm: stage.cumIip3Dbm,
       cumOip3Dbm: stage.cumOip3Dbm,
       p1dbHeadroomDb: stage.p1dbHeadroomDb,
       imageFreqMHz: stage.imageFreqMHz,
@@ -71,6 +73,7 @@ export function resolveProbedSignal(
       powerDbm: 0.0, // Standard 0 dBm LO drive level
       cumGainDb: 0,
       cumNfDb: 3,
+      cumIip3Dbm: 35,
       cumOip3Dbm: 35,
       p1dbHeadroomDb: 20,
       bandwidthKHz: Math.max(0.1, block.bandwidthKHz),
@@ -80,14 +83,17 @@ export function resolveProbedSignal(
     };
   }
 
+  const effGain = block.bypassed ? 0 : block.gainDb;
+  const effIip3 = block.bypassed ? 99 : block.iip3Dbm;
   return {
     block,
     freqMHz: Math.max(0.0001, block.centerFreqMHz),
-    powerDbm: config.inputPowerDbm + (block.bypassed ? 0 : block.gainDb),
-    cumGainDb: block.bypassed ? 0 : block.gainDb,
+    powerDbm: config.inputPowerDbm + effGain,
+    cumGainDb: effGain,
     cumNfDb: block.bypassed ? 0 : block.noiseFigureDb,
-    cumOip3Dbm: block.iip3Dbm + block.gainDb,
-    p1dbHeadroomDb: 99,
+    cumIip3Dbm: effIip3,
+    cumOip3Dbm: effIip3 >= 95 ? 99 : effIip3 + effGain,
+    p1dbHeadroomDb: 999,
     bandwidthKHz: Math.max(0.1, block.bandwidthKHz),
     isDigital:
       block.symbolKey === 'adc_rf' ||
@@ -125,6 +131,18 @@ export function formatTimebase(nsPerDiv: number): string {
   return `${Number((nsPerDiv / 1e6).toFixed(2))} ms/div`;
 }
 
+export function formatTimeValueNs(ns: number): string {
+  if (ns < 1000) return `${ns.toFixed(1)} ns`;
+  if (ns < 1e6) return `${(ns / 1000).toFixed(2)} µs`;
+  return `${(ns / 1e6).toFixed(3)} ms`;
+}
+
+export function formatBandwidthKHz(bwKHz: number): string {
+  if (bwKHz >= 1000) return `${(bwKHz / 1000).toFixed(2)} MHz`;
+  if (bwKHz < 10) return `${Number(bwKHz.toFixed(2))} kHz`;
+  return `${bwKHz.toFixed(0)} kHz`;
+}
+
 export function getAutoTimebaseNsPerDiv(freqMHz: number): number {
   // Aim for ~4 cycles across 10 horizontal divisions (0.4 cycles per div)
   const periodNs = 1000 / Math.max(0.0001, freqMHz);
@@ -137,7 +155,7 @@ export function getAutoTimebaseNsPerDiv(freqMHz: number): number {
 }
 
 export function getNiceScaleVPerDiv(maxVpeak: number): number {
-  // Fit waveform within ~3.2 vertical divisions peak (6.4 div pp in 8-div screen)
+  // Fit waveform within ~2.8 vertical divisions peak (5.6 div pp in 8-div screen)
   const target = Math.max(1e-9, maxVpeak / 2.8);
   const exp = Math.floor(Math.log10(target));
   const base = Math.pow(10, exp);
@@ -168,18 +186,17 @@ export function computeScopeTrace(
   numSamples = 240,
 ): ScopeTraceData {
   const totalNs = timebaseNsPerDiv * 10;
-  const vrms = dbmToVrms(signal.powerDbm, config.systemImpedanceOhm);
-  const vpeak = vrms * Math.SQRT2;
+  const linearVrms = dbmToVrms(signal.powerDbm, config.systemImpedanceOhm);
+  const linearVpeak = linearVrms * Math.SQRT2;
 
-  // Deterministic physical broadband thermal noise amplitude within stage passband
-  const kTBWatts =
-    BOLTZMANN_J_PER_K *
-    config.ambientTempK *
-    Math.max(100, signal.bandwidthKHz * 1000);
+  // Deterministic physical thermal noise amplitude in the system's reference noise bandwidth
+  // so displayed trace SNR matches cascade stage.snrDb
+  const noiseBwHz = signal.isLoSource
+    ? Math.max(10, signal.bandwidthKHz * 1000)
+    : Math.max(10, config.referenceBandwidthKHz * 1000);
+  const kTBWatts = BOLTZMANN_J_PER_K * config.ambientTempK * noiseBwHz;
   const noiseWattsOut =
-    kTBWatts *
-    dbToLinear(signal.cumNfDb) *
-    dbToLinear(signal.cumGainDb);
+    kTBWatts * dbToLinear(signal.cumNfDb) * dbToLinear(signal.cumGainDb);
   const vNoiseRms = Math.sqrt(
     Math.max(0, noiseWattsOut * Math.max(1, config.systemImpedanceOhm)),
   );
@@ -190,33 +207,34 @@ export function computeScopeTrace(
     headroom < 15
       ? Math.min(0.28, 0.015 * Math.pow(10, Math.max(0, 10 - headroom) / 20))
       : 0;
+  // True OP1dB = IP1dB + Gain - 1 dB compression
   const clipCeiling =
     signal.isClipped && signal.stage
       ? dbmToVrms(
-          signal.stage.effectiveP1dbInputDbm + signal.stage.effectiveGainDb,
+          signal.stage.effectiveP1dbInputDbm +
+            signal.stage.effectiveGainDb -
+            1.0,
           config.systemImpedanceOhm,
         ) * Math.SQRT2
       : Infinity;
 
   const phaseOffset = ((signal.stage?.stageIndex ?? 1) - 1) * 0.35;
   const freqPerNs = signal.freqMHz * 1e-3; // cycles per nanosecond
+  const cyclesInView = Math.max(0.1, totalNs * freqPerNs);
 
-  const points: { tNs: number; v: number }[] = [];
-  let minV = Infinity;
-  let maxV = -Infinity;
+  // Ensure sufficient sampling density per cycle to avoid Nyquist aliasing across timebase steps
+  const sampleCount = signal.isDigital
+    ? Math.max(64, Math.min(180, Math.round(Math.max(4, cyclesInView) * 14)))
+    : Math.max(numSamples, Math.min(480, Math.round(Math.max(4, cyclesInView) * 24)));
 
-  // For digital ADC/DDC stages, emulate discrete sample-and-hold steps cleanly
-  const sampleCount = signal.isDigital ? 48 : numSamples;
   const rawSteps: { tNs: number; v: number }[] = [];
-
   for (let i = 0; i <= sampleCount; i++) {
     const tNs = (i / sampleCount) * totalNs;
     const phase = 2 * Math.PI * freqPerNs * tNs + phaseOffset;
 
-    // Pure analytical carrier + deterministic 3rd harmonic if near compression
     let v =
-      vpeak * Math.sin(phase) +
-      vpeak * hd3Ratio * Math.sin(3 * phase);
+      linearVpeak * Math.sin(phase) +
+      linearVpeak * hd3Ratio * Math.sin(3 * phase);
 
     // Deterministic multi-tone thermal noise synthesis (zero Math.random)
     if (vNoiseRms > 0) {
@@ -233,11 +251,37 @@ export function computeScopeTrace(
       v = clipCeiling * Math.tanh(v / clipCeiling);
     }
 
-    if (v < minV) minV = v;
-    if (v > maxV) maxV = v;
     rawSteps.push({ tNs, v });
   }
 
+  // Exact full-cycle carrier Vrms / Vpp measurement independent of timebase zoom or thermal grass
+  let carrierVrms = linearVrms;
+  let carrierVpeak = linearVpeak;
+  let carrierVpp = linearVpeak * 2;
+
+  if (signal.isClipped || hd3Ratio > 0.005) {
+    const cycleSamples = 128;
+    let sumSq = 0;
+    let cMin = Infinity;
+    let cMax = -Infinity;
+    for (let k = 0; k < cycleSamples; k++) {
+      const ph = (k / cycleSamples) * 2 * Math.PI;
+      let vc =
+        linearVpeak * Math.sin(ph) +
+        linearVpeak * hd3Ratio * Math.sin(3 * ph);
+      if (Number.isFinite(clipCeiling) && clipCeiling > 0) {
+        vc = clipCeiling * Math.tanh(vc / clipCeiling);
+      }
+      sumSq += vc * vc;
+      if (vc < cMin) cMin = vc;
+      if (vc > cMax) cMax = vc;
+    }
+    carrierVrms = Math.sqrt(sumSq / cycleSamples);
+    carrierVpeak = Math.max(Math.abs(cMax), Math.abs(cMin));
+    carrierVpp = cMax - cMin;
+  }
+
+  const points: { tNs: number; v: number }[] = [];
   if (signal.isDigital) {
     // Expand into crisp staircase steps for digital converter domain
     for (let i = 0; i < rawSteps.length; i++) {
@@ -250,14 +294,11 @@ export function computeScopeTrace(
     points.push(...rawSteps);
   }
 
-  const measuredVpp =
-    Number.isFinite(maxV - minV) && maxV > minV ? maxV - minV : vpeak * 2;
-
   return {
     points,
-    vpp: measuredVpp,
-    vrms,
-    vpeak,
+    vpp: carrierVpp,
+    vrms: carrierVrms,
+    vpeak: carrierVpeak,
     powerDbm: signal.powerDbm,
     freqMHz: signal.freqMHz,
     isClipped: signal.isClipped,
@@ -267,6 +308,8 @@ export function computeScopeTrace(
 
 export interface SpectrumTraceData {
   bins: { freqMHz: number; dbm: number }[];
+  startFreqMHz: number;
+  stopFreqMHz: number;
   peakFreqMHz: number;
   peakDbm: number;
   noiseFloorDbm: number;
@@ -275,7 +318,8 @@ export interface SpectrumTraceData {
 }
 
 export function getAutoSpanMHz(freqMHz: number): number {
-  if (freqMHz < 0.05) return 0.05; // 50 kHz span for audio/baseband IF
+  if (freqMHz <= 0.02) return 0.01; // 10 kHz span keeps 5 kHz IF centered at [0, 10 kHz]
+  if (freqMHz < 0.1) return 0.05;
   if (freqMHz < 1) return 0.5;
   if (freqMHz < 30) return 2.0;
   if (freqMHz < 200) return 10.0;
@@ -288,14 +332,15 @@ export function computeSpectrumTrace(
   centerFreqMHz: number,
   spanMHz: number,
   rbwKHz: number,
-  numBins = 220,
+  numBins = 360,
 ): SpectrumTraceData {
-  const startFreq = Math.max(0, centerFreqMHz - spanMHz / 2);
-  const stopFreq = centerFreqMHz + spanMHz / 2;
+  const safeSpan = Math.max(0.001, spanMHz);
+  const startFreq = Math.max(0, centerFreqMHz - safeSpan / 2);
+  const stopFreq = startFreq + safeSpan;
   const rbwHz = Math.max(10, rbwKHz * 1000);
-  const rbwMHz = Math.max(rbwKHz / 1000, spanMHz / 90); // visual Gaussian resolution width
+  const rbwMHz = Math.max(rbwKHz / 1000, safeSpan / 90); // visual Gaussian resolution width
 
-  // True thermal noise in selected RBW
+  // True thermal noise in selected RBW: k*T*RBW + CumNF + CumGain
   const n0DbmPerHz =
     10 * Math.log10(BOLTZMANN_J_PER_K * config.ambientTempK * 1000);
   const noiseInRbwDbm =
@@ -309,20 +354,21 @@ export function computeSpectrumTrace(
     { freqMHz: signal.freqMHz, dbm: signal.powerDbm },
   ];
 
-  // Deterministic IMD3 products around fundamental (+/- offset) if active nonlinearity exists
+  // Deterministic 2-tone equivalent IMD3 spur level: P_IMD3 = 3*P_out - 2*OIP3 = P_out - 2*(OIP3 - P_out)
   let imd3Dbm: number | null = null;
-  if (!signal.isLoSource && signal.cumOip3Dbm < 90) {
+  const isIdealLinear = signal.cumIip3Dbm >= 95;
+  if (!signal.isLoSource && !isIdealLinear) {
     const imd3Dbc = 2 * (signal.cumOip3Dbm - signal.powerDbm);
     const level = signal.powerDbm - imd3Dbc;
-    if (level > noiseInRbwDbm - 15) {
+    if (level >= noiseInRbwDbm) {
       imd3Dbm = level;
-      const toneOffsetMHz = Math.max(rbwMHz * 3.2, spanMHz * 0.08);
+      const toneOffsetMHz = Math.max(rbwMHz * 3.2, safeSpan * 0.08);
       tones.push({ freqMHz: signal.freqMHz - toneOffsetMHz, dbm: level });
       tones.push({ freqMHz: signal.freqMHz + toneOffsetMHz, dbm: level });
     }
   }
 
-  // Mixer LO leakage & unfiltered Image spur
+  // Mixer LO leakage & image spur
   if (signal.loFreqMHz !== undefined) {
     tones.push({
       freqMHz: signal.loFreqMHz,
@@ -330,9 +376,11 @@ export function computeSpectrumTrace(
     });
   }
   if (signal.imageFreqMHz !== undefined && !signal.block.enableQuadratureIQ) {
+    const hasUnfilteredImage =
+      signal.stage?.warnings.some((w) => w.type === 'MIXER_IMAGE') ?? true;
     tones.push({
       freqMHz: signal.imageFreqMHz,
-      dbm: signal.powerDbm - 18,
+      dbm: signal.powerDbm - (hasUnfilteredImage ? 18 : 50),
     });
   }
 
@@ -354,14 +402,12 @@ export function computeSpectrumTrace(
   for (let i = 0; i <= numBins; i++) {
     const f = startFreq + (i / numBins) * (stopFreq - startFreq);
 
-    // Filter passband shaping on broadband noise floor
+    // Smooth 2nd-order Butterworth passband shaping (-3.01 dB at band edge) on noise floor
     let floorDbm = noiseInRbwDbm;
     if (isFilterBlock) {
       const ratio = Math.abs(f - signal.freqMHz) / passbandHalfMHz;
-      if (ratio > 1) {
-        const rolloff = Math.min(35, 18 * Math.log10(ratio + 0.5));
-        floorDbm -= Math.max(0, rolloff);
-      }
+      const rolloff = Math.min(40, 10 * Math.log10(1 + Math.pow(ratio, 4)));
+      floorDbm -= rolloff;
     }
 
     // Subtle deterministic RBW noise grass ripple (+/- 0.8 dB) for instrument realism
@@ -396,6 +442,8 @@ export function computeSpectrumTrace(
 
   return {
     bins,
+    startFreqMHz: startFreq,
+    stopFreqMHz: stopFreq,
     peakFreqMHz,
     peakDbm,
     noiseFloorDbm: noiseInRbwDbm,

@@ -460,17 +460,39 @@ export function calculateCascade(
           effectiveLoMHz = loMHz;
           const ifFreqMHz = Math.abs(inputFreqMHz - loMHz);
           outputFreqMHz = ifFreqMHz;
-          if (loMHz >= inputFreqMHz) {
+          const isUpconverter = outputFreqMHz > inputFreqMHz;
+          if (isUpconverter) {
+            // Upconverter conjugate image sideband at mixer output: f_LO + f_in (for |f_LO - f_in| output)
+            imageFreqMHz = loMHz + inputFreqMHz;
+          } else if (loMHz >= inputFreqMHz) {
+            // High-side downconverter RF image: f_LO + f_IF = 2*f_LO - f_RF
             imageFreqMHz = loMHz + ifFreqMHz;
           } else {
+            // Low-side downconverter RF image: |f_LO - f_IF| = |2*f_LO - f_RF|
             imageFreqMHz = Math.abs(loMHz - ifFreqMHz);
           }
 
           if (!block.enableQuadratureIQ && imageFreqMHz !== undefined) {
-            const rejectedByFilter = activePrecedingFilters.some((flt) => {
-              const halfBwMHz = (flt.bandwidthKHz / 1000) * 0.6;
-              return Math.abs(imageFreqMHz! - flt.centerFreqMHz) > halfBwMHz;
-            });
+            let rejectedByFilter = false;
+            if (isUpconverter) {
+              // Check post-mixer filters before any subsequent mixer
+              for (let j = i + 1; j < inlineBlocks.length; j++) {
+                const postBlk = inlineBlocks[j];
+                if (postBlk.category === 'MIXER' && !postBlk.bypassed) break;
+                if (postBlk.category === 'FILTER' && !postBlk.bypassed) {
+                  const halfBwMHz = (postBlk.bandwidthKHz / 1000) * 0.6;
+                  if (Math.abs(imageFreqMHz - postBlk.centerFreqMHz) > halfBwMHz) {
+                    rejectedByFilter = true;
+                    break;
+                  }
+                }
+              }
+            } else {
+              rejectedByFilter = activePrecedingFilters.some((flt) => {
+                const halfBwMHz = (flt.bandwidthKHz / 1000) * 0.6;
+                return Math.abs(imageFreqMHz! - flt.centerFreqMHz) > halfBwMHz;
+              });
+            }
             if (!rejectedByFilter) {
               stageWarnings.push({
                 id: `warn-img-${block.id}`,
@@ -478,7 +500,9 @@ export function calculateCascade(
                 stageName: block.name,
                 type: 'MIXER_IMAGE',
                 severity: 'warning',
-                message: `Unfiltered image frequency at ${formatFreqMHz(imageFreqMHz)} entering "${block.name}". Add a pre-selector BPF or enable Quadrature I/Q.`,
+                message: isUpconverter
+                  ? `Unfiltered mixer image sideband at ${formatFreqMHz(imageFreqMHz)} exiting "${block.name}". Add a post-mixer BPF or enable Quadrature I/Q.`
+                  : `Unfiltered image frequency at ${formatFreqMHz(imageFreqMHz)} entering "${block.name}". Add a pre-selector BPF or enable Quadrature I/Q.`,
               });
             }
           }
@@ -498,12 +522,12 @@ export function calculateCascade(
       cumNoiseFactor += (stageNoiseFactor - 1) / Math.max(1e-12, cumGainLinear);
     }
 
-    // Cascaded Linearity
+    // Cascaded Linearity (treat >= 95 dBm as ideal linear sentinel)
     if (!block.bypassed && !isSource) {
-      if (effIip3Dbm < 500) {
+      if (effIip3Dbm < 95) {
         invIip3TotalMw += cumGainLinear / dbmToMw(effIip3Dbm);
       }
-      if (effP1dbInputDbm < 500) {
+      if (effP1dbInputDbm < 95) {
         invP1dbTotalMw += cumGainLinear / dbmToMw(effP1dbInputDbm);
       }
     }
@@ -513,9 +537,9 @@ export function calculateCascade(
       ? config.inputPowerDbm + effGainDb
       : inputPowerDbm + effGainDb;
     const p1dbHeadroomDb =
-      effP1dbInputDbm < 500 ? effP1dbInputDbm - inputPowerDbm : 999;
+      effP1dbInputDbm < 95 ? effP1dbInputDbm - inputPowerDbm : 999;
 
-    if (!block.bypassed && !isSource && effP1dbInputDbm < 500) {
+    if (!block.bypassed && !isSource && effP1dbInputDbm < 95) {
       if (inputPowerDbm >= effP1dbInputDbm) {
         stageWarnings.push({
           id: `warn-p1db-${block.id}`,
