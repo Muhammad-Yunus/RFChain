@@ -336,9 +336,9 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
                     )}
 
                     {item === 'Presets' && (
-                      <div className="min-w-[300px]">
+                      <div className="min-w-[330px]">
                         <div className="px-3 py-1 text-[10px] font-semibold text-slate-500 dark:text-[#64748B] tracking-wider uppercase">
-                          Receiver Architectures
+                          RF System Architectures
                         </div>
                         {presets.map((preset) => {
                           const active = preset.id === activePresetId;
